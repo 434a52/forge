@@ -168,6 +168,67 @@ Cheap to design in, expensive to retrofit:
 - **Round-trip efficiency (~85–90%) and standing losses** — small terms that decide whether marginal strategies actually pay.
 - **The baseline determines the headline.** "Saves £X" against *no battery* and against *dumb charging* are wildly different numbers. Choose deliberately and always show which.
 
+## Lessons from a real decision (2026-10-13)
+A homeowner working through the actual decisions — which heating system, which tariff, whether to add battery capacity — hit five things the design above doesn't yet cover. They are the parts that were genuinely hard, so they belong in scope.
+
+### 1. Choosing the heating system is a lifecycle question
+The design models *operating* economics for kit you already have. The harder question is **which heating system at all** — a heat pump, or direct electric (panels, storage heaters) with air-to-air units — and it turns on terms the operating model leaves out: **capital cost, the heat pump's replacement (~year 10–15), servicing, grants, and the cost of cancelling a booked install**. Over 20 years, two plausible plans landed within a few hundred pounds a year of each other, so the answer was a **trade between money and complexity**, not a verdict.
+
+**The answer was fragile, and the tool must say so.** The estimate moved several-fold as real inputs replaced assumptions (how many months the heating runs, which rooms air-to-air covers). One input dominated everything: **annual heat demand**. So the comparison view shows **which input the answer is most sensitive to** as prominently as the answer itself — *"this hinges on your heat demand; the survey figure usually runs high"* — and every figure is a range.
+
+**Physics is the tiebreaker the user trusts.** A heat pump moves 3–4 kWh of heat per kWh; resistance heating makes 1. Stated plainly, that settles a close call better than a payback table.
+
+### 2. Deciding before the data exists
+Real decisions are often **all-or-nothing on a deadline**: the install slot, the grant, the builder's schedule. No waiting a winter for measurements. The useful question then is **"which wrong choice is cheaper to fix?"**:
+
+- choosing the heat pump when demand turns out low costs bounded complexity;
+- choosing direct electric when demand turns out high costs every winter — **unless there is an upgrade path** (add air-to-air units room by room, no pipework), which makes it far less of a one-way door.
+
+So scenario comparison carries **regret and reversibility**, not just a single optimum: what each choice costs if the uncertain input lands at either end of its range, and what the cheapest correction is.
+
+### 3. Tariff before hardware
+A tariff with **more than one cheap window a day** (e.g. Octopus Cosy: overnight *and* mid-afternoon, with a short expensive peak) lets an existing battery **cycle twice** in winter — the equivalent of extra capacity for nothing. Priced against one household's real half-hourly import, the switch was worth more than an extra battery module **before** any re-scheduling.
+
+The flagship output generalises: **"change tariff first — it's worth more than the hardware you were about to buy."** Order matters: compare tariffs, *then* size storage under the winning one. Tariffs are a first-class lever, not a setting.
+
+### 4. The user's own meter data — and what's wrong with it
+Replaying a household's **real half-hourly consumption** (Octopus's API exposes it) is far more persuasive than modelled load. But real data is contaminated by the present:
+
+- **Temporary loads** — building-work heaters, an undersized immersion that runs every evening because the tank holds one shower, a tumble dryer used only because there's nowhere to hang washing. None of these will exist next year; a battery sized on them is sized for a house that won't exist.
+- **Constrained loads** — washing happens when people are home; cooking can't move; a small tank can't be pre-heated overnight.
+
+So imported data needs **load labelling — fixed, shiftable (with its constraint), temporary** — and replays should run on the *future* house: temporary loads removed, the new heat pump added. Without that, the tool confidently sizes the wrong battery.
+
+**Compliance touchpoint:** imported consumption is **personal data** (it reveals occupancy). Stored server-side it would invert the *database is disposable* line (Infrastructure) — backups, retention, a privacy position.
+
+**Preferred: keep it on the user's device.** Store imported data in the browser (**IndexedDB** rather than `localStorage` — structured, larger quota; a year of half-hourly readings is only a few hundred KB either way), send it with each simulation request, and have the server **process it in memory and keep nothing**. *"Your data never leaves your device except to be simulated"* is a product feature as well as the light compliance path. What it requires:
+- **No server-side trace** — request bodies never logged; results computed from personal data **not cached** (the input-hash cache applies to weather and demo scenarios only).
+- **Still processing** — transient processing is still processing under UK GDPR: a privacy notice and a stated lawful basis, just no retention story.
+- **XSS is the threat model** — anything in browser storage is readable by injected script, so a strict CSP and no third-party scripts on the page.
+- **Device-bound** — cleared storage or a new device loses it; offer **export/import as a file**, which doubles as backup.
+- **Getting the data in** — fetching from Octopus needs the user's API key. Don't let it transit or rest on the server: prefer a **file the user downloads from Octopus and drops in**, or a direct browser fetch if Octopus allows it cross-origin (unverified).
+
+Not in tension with *client gets the vocabulary, server owns the verdict*: the household's own consumption is an **input the user owns**, and the design already notes the untrusted-client argument doesn't bite on an advisory calculation (Architecture, 2026-08-23).
+
+### 5. Storage compared per kWh of *heat*
+Winter flexibility is about shifting heat, so compare stores in the same unit:
+
+| Store | Rough cost per kWh of heat shifted |
+|---|---|
+| Building fabric (pre-heat with the heat pump in the cheap window) | **free** — limited by comfort band and thermal mass |
+| Hot water cylinder | ~free once fitted |
+| Storage heater (resistive, night rate) | ~£60–100 |
+| Home battery feeding a heat pump (COP ~3) | ~£100–130 — but also covers cooking and summer solar |
+| Home battery feeding resistive heat | ~£300–400 |
+
+The ranking surprises people — and the **COP multiplier** is why a battery is three times more useful with a heat pump than with panels. Pre-heating should be modelled before battery capacity is recommended (thermal storage is already in scope; this sets its priority).
+
+### Also — the export cap
+Separate from inverter clipping: a **G99 export limit** (often ~3.68 kW) throws away midday surplus once the battery is full. On a clear summer day an uncapped system might export ~45 kWh; capped, ~25. That roughly halves export revenue and **raises the value of soaking surplus at home** (EV at midday, hot water, appliances). Model the export limit as its own input, and ask for it — homeowners rarely know theirs.
+
+### Scenarios — presets you edit, not a blank form
+Users will want to **create their own scenarios** — but an open-ended scenario builder explodes. Start from **curated scenarios expressed as a delta from your baseline** — *add a module · switch to Cosy · direct electric instead of a heat pump · add an EV* — and let users **fine-tune or fork** one. Creating your own then means editing a meaningful starting point, consistent with *default must be feasible; discover the cliff by adjusting*. Saved scenarios are user data (see *Infrastructure*).
+
 ## Architecture — thin client, engine on the server (decided)
 **`ballast` runs server-side in C#; the client is thin.** The client gets the *vocabulary* — `f8n` primitives for live formatting, validation and chart rendering — and nothing else. It never holds the engine.
 - **Why:** business rules implemented in the front end are re-implemented by every subsequent client (a Swift app would start from zero), are harder to test properly, and — as client code — are untrusted by construction, so anything enforced only there isn't enforced at all. Written once, server-side, in the language the rest of the stack's business logic uses.
@@ -251,6 +312,7 @@ Split by **what is expensive to recreate**:
 - **Scope guard** — build the brain + simulation + UI; **no live device integration** (that's the sinkhole).
 
 ## Change log
+- 2026-10-13: **lessons from a real household decision added** (new section). Five gaps: **heating-system choice as a lifecycle question** (capex, replacement, servicing, grants, cancellation — with sensitivity shown as prominently as the answer, since annual heat demand dominated and the estimate moved several-fold); **deciding before data** (regret and reversibility — *which wrong choice is cheaper to fix?* — with upgrade paths changing the answer); **tariff before hardware** (multi-window tariffs give an existing battery a second winter cycle, worth more than an extra module); **the user's own meter data** needs load labelling — fixed / shiftable / temporary — and replay on the *future* house, and is personal data — kept **on the user's device** (IndexedDB), sent per request, processed in memory with no server-side logging or caching; **storage compared per kWh of heat** (fabric free → cylinder → storage heater → battery + heat pump, with the COP multiplier explaining the ranking). Also the **G99 export cap** as its own input, and **scenarios as curated deltas from a baseline** that users fork rather than a blank builder.
 - 2026-08-27: **the client/server payload is named as its own conformance surface.** The architecture already claimed client and server cannot disagree about the primitives, which the golden vectors prove for *values*; the **bytes between them** were an unstated second claim. ampersand is the first place in the stack where a real payload crosses C# → TS, so it inherits the house round-trip rule — both directions, both languages, in its own suite — without inheriting `f8n`'s neutral dataset and driver, which exist for third-party audit of a published contract rather than for two halves shipped together.
 - 2026-08-23: **C#-server-side placement re-examined and confirmed, with the reasoning corrected.** The *untrusted client* argument **does not apply** to a simulator — nothing is enforced and it is the user's own house — so `ballast` is a **calculation, not a verdict**, and its placement is a performance/cost/stack-coherence decision rather than a doctrinal one. Kept in C# on three grounds: **`f8n`'s C# half would otherwise have no consumer**, weakening the one-source-two-languages claim (which needs a demo on both sides); client-side year-simulation ×20 is uncertain on mid-range mobile, which matters for a consumer product; and results are **deterministic and cacheable**, so novel computation is rare and server cost is probably small. **Revisit only with a measured year-run**, not on worry. A shared-TS engine is the named alternative if that number is bad; offline-first (which genuinely requires local computation) is a different problem shape.
 - 2026-08-23: **infrastructure written up (assuming Hetzner).** One small VM, Docker Compose, **three containers — Caddy · .NET API · Postgres**. Rationale for self-hosting over a container PaaS: compute is nearly free anywhere but **the managed database carries the cost floor**, the data need has outgrown "just a cache", and a scale-to-zero cold start lands on exactly the first request a reviewer makes; a single VM covers all three for about the price of the database alone, at a fixed predictable bill. **Reversible by construction** — a clean Dockerfile plus build-and-push makes the host a deployment target, not an architecture. **Sizing is CPU-driven, not RAM-driven** (compute-bound: a 20-point sweep of year-long hourly sims is real work), and the per-simulation cost is unknown until `ballast` exists ⟹ **start ~2 vCPU / 4 GB, measure, resize** (a reboot, not a migration); watch shared-vCPU throttling. **Caddy replaces nginx + certbot** — automatic issuance *and renewal* removes the category of failure where a cert silently expires months later. **Deploy is Actions → ghcr.io → pull, never SSH + docker run.** **Data strategy: the database is disposable by construction** — hand-authored demo scenarios are version-controlled seed data applied at startup, everything else is recreatable cache, so total loss costs a redeploy (stronger than a backup schedule, since manual backups drift) and local dev matches prod; provider VM backups (~€1/mo) taken anyway as a zero-effort net; **trigger recorded — user-saved scenarios invert this and require real backups**. Hardening short list: **Postgres never published to the host**, 80/443 + restricted SSH, `unattended-upgrades`, secrets out of the repo, and an uptime check so a long-lived demo can't fail silently.
